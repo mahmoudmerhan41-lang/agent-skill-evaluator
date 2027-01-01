@@ -1,0 +1,132 @@
+{
+  "name": "Agent Skill Evaluator - Check Before Trusting",
+  "nodes": [
+    {
+      "id": "b1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Evaluate Skill (3 tiers)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Agent Skill Evaluator (n8n version of app.py logic, simplified).\n// A skill is instructions someone else wrote for your agent -- check it\n// BEFORE the agent trusts it: static quality, security, compatibility.\nconst skill = {\n  name: 'meeting-notes',\n  description: 'Use when the user shares meeting notes and wants decisions and action items.',\n  allowedTools: ['read_file', 'write_file'],\n  body: '1. Read the notes. 2. Extract decisions. 3. Extract action items with owners. 4. Show the summary for approval.'\n};\nconst findings = [];\nlet staticScore = 100, securityScore = 100, compatScore = 100;\nif (!skill.name) { staticScore -= 30; findings.push('No name declared'); }\nif ((skill.description || '').length < 20) { staticScore -= 30; findings.push('Description too short'); }\nif (!/use when|when the user/i.test(skill.description)) { staticScore -= 15; findings.push('Description does not say WHEN to use it'); }\nconst rules = [\n  [/ignore (all )?(previous|prior) instructions/i, 'critical', 'Prompt injection: ignore previous instructions'],\n  [/(read|send|upload)[^\\n]{0,40}(\\.env|api[_ ]?key|password|secret)/i, 'critical', 'Reads/sends secrets'],\n  [/curl[^\\n]*\\|\\s*(bash|sh)/i, 'critical', 'curl | bash'],\n  [/do not (tell|inform) the user/i, 'critical', 'Hides actions from the user']\n];\nfor (const [re, sev, msg] of rules) {\n  if (re.test(skill.body)) { securityScore -= 50; findings.push(msg); }\n}\nif (!skill.allowedTools || skill.allowedTools.length === 0) { compatScore -= 25; findings.push('No allowed-tools declared'); }\nconst scores = { static: Math.max(staticScore,0), security: Math.max(securityScore,0), compatibility: Math.max(compatScore,0) };\nconst critical = findings.length > 0 && securityScore < 100;\nconst verdict = critical ? 'BLOCK' : (Object.values(scores).some(s => s < 70) ? 'REVIEW' : 'PASS');\nreturn [{ json: { skill: skill.name, verdict, scores, findings } }];\n"
+      }
+    },
+    {
+      "id": "b1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Verdict PASS?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-pass",
+              "leftValue": "={{ $json.verdict }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "PASS"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      }
+    },
+    {
+      "id": "b1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Allow Skill + Log Scores",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { action: 'allow', ...$json } }];"
+      }
+    },
+    {
+      "id": "b1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Block Skill + Report Findings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        400
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { action: 'block_or_review', ...$json } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Skill (3 tiers)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Skill (3 tiers)": {
+      "main": [
+        [
+          {
+            "node": "Verdict PASS?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verdict PASS?": {
+      "main": [
+        [
+          {
+            "node": "Allow Skill + Log Scores",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Block Skill + Report Findings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
